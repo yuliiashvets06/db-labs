@@ -1,0 +1,62 @@
+# ЛР5. Варіант 12 — вебзастосунок «Першість країни з футболу»
+#   http://localhost:8088/      вебзастосунок (nginx -> uWSGI -> Bottle)
+#   http://localhost:8088/api/  REST API з кешу memcached (ЛР4)
+#   http://localhost:8080/      adminer
+
+services:
+
+  memcached:
+    image: memcached:1.6-alpine
+
+  postgres_db:
+    build: ./postgres
+    command: postgres -c pgmemcache.default_servers=memcached
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: password
+    ports:
+      - "5435:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/schema.sql:/docker-entrypoint-initdb.d/1_schema.sql
+      - ./postgres/procedures.sql:/docker-entrypoint-initdb.d/2_procedures.sql
+      - ./postgres/cache.sql:/docker-entrypoint-initdb.d/3_cache.sql
+      - ./postgres/data.sql:/docker-entrypoint-initdb.d/4_data.sql
+      - ./postgres/scripts:/pg
+    healthcheck:
+      # під час ініціалізації сервер не слухає TCP, тож перевірка пройде
+      # лише після виконання всіх скриптів
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "root", "-d", "football"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+    depends_on:
+      - memcached
+
+  app:
+    build: ./app
+    environment:
+      DATABASE_URL: postgresql+psycopg2://root:password@postgres_db:5432/football
+    depends_on:
+      postgres_db:
+        condition: service_healthy
+
+  nginx:
+    build: ./nginx
+    ports:
+      - "8088:80"
+    depends_on:
+      - app
+      - memcached
+
+  adminer:
+    image: adminer
+    ports:
+      - "8080:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres_db
+    depends_on:
+      - postgres_db
+
+volumes:
+  pgdata:
