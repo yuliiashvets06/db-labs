@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Першість країни з футболу — REST API</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; margin: 0; background: #f4f6f8; color: #1f2328; }
+  header { background: #1f4e79; color: #fff; padding: 16px 24px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header p { margin: 4px 0 0; opacity: .85; font-size: 14px; }
+  nav { display: flex; gap: 8px; padding: 12px 24px; background: #fff; border-bottom: 1px solid #d0d7de; }
+  nav button { border: 1px solid #d0d7de; background: #fff; padding: 6px 14px; border-radius: 6px; cursor: pointer; }
+  nav button.active { background: #1f4e79; color: #fff; border-color: #1f4e79; }
+  main { padding: 16px 24px; }
+  .meta { font-size: 13px; color: #57606a; margin-bottom: 8px; }
+  table { border-collapse: collapse; background: #fff; min-width: 520px; }
+  th, td { border: 1px solid #d0d7de; padding: 6px 10px; text-align: left; font-size: 14px; }
+  th { background: #eaeef2; }
+  a { color: #1f4e79; cursor: pointer; text-decoration: underline; }
+  .card { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 12px 16px; margin-top: 16px; }
+  .error { color: #b42318; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Першість країни з футболу</h1>
+  <p>Дані читаються з memcached через nginx (REST API /api/...), кеш оновлюють тригери PostgreSQL</p>
+</header>
+<nav>
+  <button data-view="standings" class="active">Турнірна таблиця</button>
+  <button data-view="matches">Матчі</button>
+  <button data-view="teams">Команди</button>
+  <button data-view="scorers">Бомбардири</button>
+</nav>
+<main>
+  <div class="meta" id="meta"></div>
+  <div id="content"></div>
+  <div id="details"></div>
+</main>
+<script>
+async function api(url) {
+  const res = await fetch(url, { cache: 'no-store' });
+  document.getElementById('meta').textContent =
+    `GET ${url} → HTTP ${res.status}, X-Cache: ${res.headers.get('X-Cache') || '—'}`;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+function esc(v) {
+  return String(v ?? '—').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function table(headers, rows) {
+  return '<table><tr>' + headers.map(h => `<th>${esc(h)}</th>`).join('') + '</tr>' +
+    rows.map(r => '<tr>' + r.map(c => `<td>${c}</td>`).join('') + '</tr>').join('') + '</table>';
+}
+
+const link = (text, js) => `<a onclick="${js}">${esc(text)}</a>`;
+
+const views = {
+  async standings() {
+    const data = await api('/api/standings');
+    return table(['Місце', 'Команда', 'І', 'В', 'Н', 'П', 'Забито', 'Пропущено', 'Різниця', 'Очки'],
+      data.map(s => [esc(s.place), link(s.team, `showTeam(${s.team_id})`), esc(s.played), esc(s.won),
+                     esc(s.drawn), esc(s.lost), esc(s.goals_for), esc(s.goals_against),
+                     esc(s.goal_diff), `<b>${esc(s.points)}</b>`]));
+  },
+  async matches() {
+    const data = await api('/api/matches');
+    return table(['Дата', 'Господар', 'Гість', 'Стадіон', 'Рахунок', 'Ціна квитка, грн'],
+      data.map(m => [link(m.date, `showMatch(${m.match_id})`), esc(m.home_team), esc(m.away_team),
+                     esc(m.stadium), esc(m.score ?? 'не зіграно'), esc(m.ticket_price)]));
+  },
+  async teams() {
+    const data = await api('/api/teams');
+    return table(['Команда', 'Місто', 'Головний тренер', 'Місце минулого сезону', 'Гравців'],
+      data.map(t => [link(t.name, `showTeam(${t.team_id})`), esc(t.city), esc(t.coach),
+                     esc(t.last_season_place), esc(t.players_count)]));
+  },
+  async scorers() {
+    const data = await api('/api/top-scorers');
+    return table(['Місце', 'Гравець', 'Команда', 'Голів'],
+      data.map(s => [esc(s.place), esc(s.player), esc(s.team), esc(s.goals)]));
+  },
+};
+
+async function show(view) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  document.getElementById('details').innerHTML = '';
+  const box = document.getElementById('content');
+  try { box.innerHTML = await views[view](); }
+  catch (e) { box.innerHTML = `<p class="error">Не вдалося отримати дані: ${esc(e.message)}</p>`; }
+}
+
+async function showTeam(id) {
+  const box = document.getElementById('details');
+  try {
+    const t = await api(`/api/teams/${id}`);
+    box.innerHTML = `<div class="card"><h3>${esc(t.name)} (${esc(t.city)})</h3>
+      <p>Головний тренер: ${esc(t.coach)}; місце в минулому сезоні: ${esc(t.last_season_place)}</p>
+      <h4>Склад</h4>` +
+      table(['Номер', 'Прізвище', "Ім'я", 'Амплуа', 'Вік'],
+        t.players.map(p => [esc(p.number), esc(p.last_name), esc(p.first_name), esc(p.position), esc(p.age)])) +
+      '<h4>Розклад змагань</h4>' +
+      table(['Дата', 'Де', 'Противник', 'Стадіон', 'Рахунок'],
+        t.matches.map(m => [link(m.date, `showMatch(${m.match_id})`), esc(m.venue), esc(m.opponent),
+                            esc(m.stadium), esc(m.score)])) + '</div>';
+  } catch (e) { box.innerHTML = `<p class="error">Не вдалося отримати команду: ${esc(e.message)}</p>`; }
+}
+
+async function showMatch(id) {
+  const box = document.getElementById('details');
+  try {
+    const m = await api(`/api/matches/${id}`);
+    const score = m.score ? `${m.score.home}:${m.score.away}` : 'не зіграно';
+    box.innerHTML = `<div class="card"><h3>${esc(m.home_team.name)} – ${esc(m.away_team.name)} ${esc(score)}</h3>
+      <p>${esc(m.date)}, ${esc(m.stadium.name)} (${esc(m.stadium.city)}, ${esc(m.stadium.capacity)} місць);
+         ціна квитка: ${esc(m.ticket_price)} грн</p><h4>Склад на матч</h4>` +
+      table(['Команда', 'Номер', 'Гравець'], m.lineup.map(p => [esc(p.team), esc(p.number), esc(p.name)])) +
+      '<h4>Голи</h4>' +
+      (m.goals.length ? table(['Хвилина', 'Гравець', 'Команда'],
+        m.goals.map(g => [esc(g.minute), esc(g.player), esc(g.team)])) : '<p>Голів немає</p>') + '</div>';
+  } catch (e) { box.innerHTML = `<p class="error">Не вдалося отримати матч: ${esc(e.message)}</p>`; }
+}
+
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => show(b.dataset.view)));
+show('standings');
+</script>
+</body>
+</html>

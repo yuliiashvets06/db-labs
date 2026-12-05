@@ -1,0 +1,53 @@
+# ЛР4. Варіант 12 — REST API до PostgreSQL через nginx + memcached
+# На основі lab4_docker_sample.
+
+services:
+
+  memcached:
+    image: memcached:1.6-alpine
+    ports:
+      - "11212:11211"
+
+  postgres_db:
+    build:
+      context: .
+      dockerfile: pg-Dockerfile
+    # pgmemcache надсилатиме дані до контейнера memcached
+    command: postgres -c pgmemcache.default_servers=memcached
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: password
+    ports:
+      - "5435:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # скрипти ініціалізації виконуються за алфавітом під час першого запуску
+      - ./postgres/schema.sql:/docker-entrypoint-initdb.d/1_schema.sql
+      - ./postgres/procedures.sql:/docker-entrypoint-initdb.d/2_procedures.sql
+      - ./postgres/cache.sql:/docker-entrypoint-initdb.d/3_cache.sql
+      - ./postgres/data.sql:/docker-entrypoint-initdb.d/4_data.sql
+      # тестові сценарії: \i /pg/2_sync_test.sql тощо
+      - ./postgres/scripts:/pg
+    depends_on:
+      - memcached
+
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: nginx-Dockerfile
+    ports:
+      - "8088:80"
+    depends_on:
+      - memcached
+
+  adminer:
+    image: adminer
+    ports:
+      - "8080:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres_db
+    depends_on:
+      - postgres_db
+
+volumes:
+  pgdata:
