@@ -1,0 +1,3 @@
+SQLAlchemy>=2.0
+# потрібен лише для роботи з PostgreSQL (DATABASE_URL=postgresql+psycopg2://...)
+psycopg2-binary>=2.9
